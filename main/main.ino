@@ -29,9 +29,11 @@ const int MAX_TEXT_LENGTH = 10;
 // Simple image streaming - 48x48 at top-left
 bool hasImage = false;
 bool streamingImage = false;
-int imageRow = 0;
-uint8_t rowBuffer[6]; // 48 bits = 6 bytes per row
-int rowPos = 0;
+uint8_t chunkBuffer[72]; // 12 rows * 6 bytes = 72 bytes per chunk
+int chunkPos = 0;
+int currentChunk = 0;
+const int CHUNK_BYTES = 72; // 12 rows * 6 bytes = 72 bytes
+const int TOTAL_CHUNKS = 4; // 48 rows / 12 rows = 4 chunks
 
 // Text storage
 char textRows[MAX_TEXT_ROWS][MAX_TEXT_LENGTH + 1];
@@ -75,25 +77,30 @@ void loop() {
   // Handle Bluetooth
   if (BT.available()) {
     if (streamingImage) {
-      // Receive row data (6 bytes per row for 48x48)
-      while (BT.available() && rowPos < 6) {
-        rowBuffer[rowPos] = BT.read();
-        rowPos++;
+      // Receive chunk data (72 bytes per chunk)
+      while (BT.available() && chunkPos < CHUNK_BYTES) {
+        chunkBuffer[chunkPos] = BT.read();
+        chunkPos++;
       }
 
-      if (rowPos >= 6) {
-        // Draw this row
-        renderRow(imageRow, rowBuffer);
-        imageRow++;
-        rowPos = 0;
+      if (chunkPos >= CHUNK_BYTES) {
+        // Render this chunk directly to display
+        renderChunk(currentChunk, chunkBuffer);
 
-        if (imageRow >= 48) {
-          // Image complete
+        currentChunk++;
+        chunkPos = 0;
+
+        BT.print(F("CHUNK_"));
+        BT.println(currentChunk - 1);
+
+        if (currentChunk >= TOTAL_CHUNKS) {
+          // All chunks received, update display
           streamingImage = false;
           hasImage = true;
           display.display();
+          currentChunk = 0;
           BT.println(F("IMG_OK"));
-          imageRow = 0;
+          Serial.println(F("Image received"));
         }
       }
     } else {
@@ -144,9 +151,10 @@ void processCommand() {
   } else if (strcmp(commandBuffer, "IMG_START") == 0) {
     streamingImage = true;
     hasImage = false;
-    imageRow = 0;
-    rowPos = 0;
+    chunkPos = 0;
+    currentChunk = 0;
     display.fillRect(0, 0, IMAGE_WIDTH, IMAGE_HEIGHT, SSD1306_BLACK);
+    Serial.println(F("Starting image stream (4 chunks)"));
     BT.println(F("IMG_READY"));
   } else {
     BT.println(F("ERROR"));
@@ -159,15 +167,26 @@ void updateDisplay() {
   display.display();
 }
 
-void renderRow(int row, uint8_t *data) {
-  // Draw one row of 48x48 image at top-left corner
-  for (int x = 0; x < 48; x++) {
-    int byteIndex = x / 8;
-    int bitPos = 7 - (x % 8);
-    bool pixelOn = (data[byteIndex] >> bitPos) & 1;
+void renderChunk(int chunkNum, uint8_t *chunkData) {
+  // Render 12 rows directly from chunk data
+  int startRow = chunkNum * 12;
 
-    if (pixelOn) {
-      display.drawPixel(x, row, SSD1306_WHITE);
+  for (int row = 0; row < 12; row++) {
+    int y = startRow + row;
+    if (y >= 48)
+      break; // Safety check
+
+    uint8_t *rowData = &chunkData[row * 6]; // 6 bytes per row
+
+    // Draw one row of 48 pixels
+    for (int x = 0; x < 48; x++) {
+      int byteIndex = x / 8;
+      int bitPos = 7 - (x % 8);
+      bool pixelOn = (rowData[byteIndex] >> bitPos) & 1;
+
+      if (pixelOn) {
+        display.drawPixel(x, y, SSD1306_WHITE);
+      }
     }
   }
 }

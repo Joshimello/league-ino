@@ -384,9 +384,9 @@ func loadBuildPath(filename string) (*BuildPath, error) {
 	}, nil
 }
 
-// SetImage sends a 48x48 black and white image to the Arduino row by row
+// SetImage sends 48x48 black and white image to the Arduino in 4 chunks of 12 rows each
 func (d *Display) SetImage(imageData [48][48]bool) error {
-	// First, send the start command
+	// Send start command
 	_, err := d.txChar.WriteWithoutResponse([]byte("IMG_START\n"))
 	if err != nil {
 		return fmt.Errorf("failed to send image start command: %v", err)
@@ -395,31 +395,47 @@ func (d *Display) SetImage(imageData [48][48]bool) error {
 	// Wait for Arduino to be ready
 	time.Sleep(100 * time.Millisecond)
 
-	// Send image row by row (6 bytes per row for 48x48)
-	for y := 0; y < 48; y++ {
-		var rowData [6]byte
+	// Send image in 4 chunks of 12 rows each
+	const rowsPerChunk = 12
+	const bytesPerRow = 6
+	const chunkBytes = rowsPerChunk * bytesPerRow // 72 bytes per chunk
+	const totalChunks = 4
 
-		// Pack 48 bits into 6 bytes for this row
-		for x := 0; x < 48; x++ {
-			byteIndex := x / 8
-			bitPos := 7 - (x % 8)
+	for chunk := 0; chunk < totalChunks; chunk++ {
+		startRow := chunk * rowsPerChunk
+		endRow := startRow + rowsPerChunk
 
-			if imageData[y][x] {
-				rowData[byteIndex] |= (1 << bitPos)
+		// Prepare chunk data (12 rows * 6 bytes = 72 bytes)
+		chunkData := make([]byte, chunkBytes)
+
+		for y := startRow; y < endRow; y++ {
+			rowOffset := (y - startRow) * bytesPerRow
+
+			// Pack 48 bits into 6 bytes for this row
+			for x := 0; x < 48; x++ {
+				byteIndex := x / 8
+				bitPos := 7 - (x % 8)
+
+				if imageData[y][x] {
+					chunkData[rowOffset+byteIndex] |= (1 << bitPos)
+				}
 			}
 		}
 
-		// Send the 6 bytes for this row
-		_, err := d.txChar.WriteWithoutResponse(rowData[:])
+		// Send the chunk
+		_, err := d.txChar.WriteWithoutResponse(chunkData)
 		if err != nil {
-			return fmt.Errorf("failed to send image row %d: %v", y, err)
+			return fmt.Errorf("failed to send chunk %d: %v", chunk, err)
 		}
 
-		// Small delay between rows
-		time.Sleep(5 * time.Millisecond)
+		fmt.Printf("Sent chunk %d/%d (%d-%d rows, %d bytes)\n",
+			chunk+1, totalChunks, startRow, endRow-1, chunkBytes)
+
+		// Small delay between chunks
+		time.Sleep(50 * time.Millisecond)
 	}
 
-	fmt.Printf("Sent 48x48 image (%d rows)\n", 48)
+	fmt.Printf("Successfully sent 48x48 image in %d chunks\n", totalChunks)
 	return nil
 }
 
