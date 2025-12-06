@@ -1,0 +1,37 @@
+[
+  {
+    "image": "images/blade.png",
+    "name": "Doran's Blade",
+    "price": 450
+  },
+  {
+    "image": "images/cloak.png",
+    "name": "Cloak of Agility",
+    "price": 600
+  },
+  {
+    "image": "images/sword.png",
+    "name": "Long Sword",
+    "price": 350
+  },
+  {
+    "image": "images/sword.png",
+    "name": "Long Sword",
+    "price": 350
+  },
+  {
+    "image": "images/dirk.png",
+    "name": "Serrated Dirk",
+    "price": 1000
+  },
+  {
+    "image": "images/pickaxe.png",
+    "name": "Pickaxe",
+    "price": 875
+  },
+  {
+    "image": "images/collector.png",
+    "name": "The Collector",
+    "price": 3000
+  }
+]
