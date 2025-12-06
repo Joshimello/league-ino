@@ -17,20 +17,20 @@ SoftwareSerial BT(10, 11);
 const int buttonPin = 2;
 bool lastButtonState = HIGH;
 
-// Display Layout - 64x64 image at top-left, text unchanged
-const int IMAGE_WIDTH = 64;
-const int IMAGE_HEIGHT = 64;
+// Display Layout - 48x48 image at top-left, text unchanged
+const int IMAGE_WIDTH = 48;
+const int IMAGE_HEIGHT = 48;
 const int TEXT_AREA_X = 68; // Keep text position unchanged
 const int TEXT_ROW_HEIGHT = 13;
 const int TEXT_ROW_GAP = 4;
 const int MAX_TEXT_ROWS = 4;
 const int MAX_TEXT_LENGTH = 10;
 
-// Simple image streaming - 64x64 at top-left
+// Simple image streaming - 48x48 at top-left
 bool hasImage = false;
 bool streamingImage = false;
 int imageRow = 0;
-uint8_t rowBuffer[8]; // 64 bits = 8 bytes per row
+uint8_t rowBuffer[6]; // 48 bits = 6 bytes per row
 int rowPos = 0;
 
 // Text storage
@@ -75,19 +75,19 @@ void loop() {
   // Handle Bluetooth
   if (BT.available()) {
     if (streamingImage) {
-      // Receive row data (8 bytes per row for 64x64)
-      while (BT.available() && rowPos < 8) {
+      // Receive row data (6 bytes per row for 48x48)
+      while (BT.available() && rowPos < 6) {
         rowBuffer[rowPos] = BT.read();
         rowPos++;
       }
 
-      if (rowPos >= 8) {
-        // Draw this row (upscaled 2x)
+      if (rowPos >= 6) {
+        // Draw this row
         renderRow(imageRow, rowBuffer);
         imageRow++;
         rowPos = 0;
 
-        if (imageRow >= 64) {
+        if (imageRow >= 48) {
           // Image complete
           streamingImage = false;
           hasImage = true;
@@ -160,8 +160,8 @@ void updateDisplay() {
 }
 
 void renderRow(int row, uint8_t *data) {
-  // Draw one row of 64x64 image at top-left corner
-  for (int x = 0; x < 64; x++) {
+  // Draw one row of 48x48 image at top-left corner
+  for (int x = 0; x < 48; x++) {
     int byteIndex = x / 8;
     int bitPos = 7 - (x % 8);
     bool pixelOn = (data[byteIndex] >> bitPos) & 1;

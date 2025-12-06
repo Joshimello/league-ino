@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"image"
 	_ "image/jpeg" // Support JPEG too
@@ -26,9 +27,23 @@ const (
 var adapter = bluetooth.DefaultAdapter
 var txChar bluetooth.DeviceCharacteristic
 
+// BuildItem represents an item from build-path.json
+type BuildItem struct {
+	Image string `json:"image"`
+	Name  string `json:"name"`
+	Price int    `json:"price"`
+}
+
+// BuildPath holds the current build path state
+type BuildPath struct {
+	Items []BuildItem
+	Index int
+}
+
 // Display represents the Arduino display controller
 type Display struct {
-	txChar bluetooth.DeviceCharacteristic
+	txChar    bluetooth.DeviceCharacteristic
+	buildPath *BuildPath
 }
 
 func main() {
@@ -162,13 +177,22 @@ func main() {
 		rxCharFound = true
 	}
 
+	// Load build path
+	buildPath, err := loadBuildPath("build-path.json")
+	if err != nil {
+		log.Printf("Warning: Could not load build-path.json: %v", err)
+		buildPath = &BuildPath{Items: []BuildItem{}, Index: 0}
+	} else {
+		fmt.Printf("Loaded %d items from build-path.json\n", len(buildPath.Items))
+	}
+
 	// Create display controller
-	display := &Display{txChar: txChar}
+	display := &Display{txChar: txChar, buildPath: buildPath}
 
 	fmt.Println("Connected to Arduino via Bluetooth.")
 	fmt.Println("Available commands:")
 	fmt.Println("  text <row> <message>  - Set text for row 0-3")
-	fmt.Println("  image <file>          - Load and send PNG/JPEG image (64x64)")
+	fmt.Println("  image <file>          - Load and send PNG/JPEG image (48x48)")
 	fmt.Println("  quit/exit             - Exit program")
 	fmt.Println()
 
@@ -179,6 +203,10 @@ func main() {
 				message := strings.TrimSpace(string(buf))
 				if message != "" {
 					fmt.Printf("\n← Arduino: %s\n> ", message)
+					// Handle button press
+					if message == "BUTTON" {
+						display.NextItem()
+					}
 				}
 			}
 		})
@@ -187,14 +215,26 @@ func main() {
 			fmt.Println("You may need to manually read from the device")
 		} else {
 			fmt.Println("Notifications enabled for receiving data from Arduino")
+
+			// Handle button presses for cycling through build path
+			go func() {
+				for {
+					// Listen for button press notifications
+					time.Sleep(100 * time.Millisecond)
+				}
+			}()
 		}
 	}
 
 	// Set initial display content
-	display.SetTextRow(0, "Go Ready!")
-	display.SetTextRow(1, "128x64 Disp")
-	display.SetTextRow(2, "64x64 Imgs")
-	display.SetTextRow(3, "Simple")
+	if len(buildPath.Items) > 0 {
+		display.DisplayCurrentItem()
+	} else {
+		display.SetTextRow(0, "Go Ready!")
+		display.SetTextRow(1, "128x64 Disp")
+		display.SetTextRow(2, "64x64 Imgs")
+		display.SetTextRow(3, "Simple")
+	}
 
 	// Command loop
 	fmt.Print("> ")
@@ -241,7 +281,11 @@ func main() {
 				fmt.Printf("Failed to send image: %v\n", err)
 				break
 			}
-			fmt.Printf("Successfully sent 64x64 image: %s\n", filename)
+			fmt.Printf("Successfully sent 48x48 image: %s\n", filename)
+
+		case "next", "n":
+			display.NextItem()
+			fmt.Printf("Showing item %d/%d\n", display.buildPath.Index+1, len(display.buildPath.Items))
 
 		default:
 			if text != "" {
@@ -273,8 +317,75 @@ func (d *Display) SetTextRow(row int, text string) error {
 	return nil
 }
 
-// SetImage sends a 64x64 black and white image to the Arduino row by row
-func (d *Display) SetImage(imageData [64][64]bool) error {
+// NextItem cycles to the next item in the build path
+func (d *Display) NextItem() {
+	if len(d.buildPath.Items) == 0 {
+		return
+	}
+
+	d.buildPath.Index = (d.buildPath.Index + 1) % len(d.buildPath.Items)
+	d.DisplayCurrentItem()
+}
+
+// DisplayCurrentItem shows the current build path item
+func (d *Display) DisplayCurrentItem() {
+	if len(d.buildPath.Items) == 0 {
+		return
+	}
+
+	item := d.buildPath.Items[d.buildPath.Index]
+
+	// Row 0: Index (0-based display as 1-based for user)
+	d.SetTextRow(0, fmt.Sprintf("%d/%d", d.buildPath.Index+1, len(d.buildPath.Items)))
+
+	// Row 1: Item name
+	d.SetTextRow(1, item.Name)
+
+	// Row 2: Item price
+	d.SetTextRow(2, fmt.Sprintf("%d gold", item.Price))
+
+	// Row 3: Clear
+	d.SetTextRow(3, "")
+
+	// Load and display image
+	imageData, err := loadAndConvertImage(item.Image, 128)
+	if err != nil {
+		log.Printf("Failed to load image %s: %v", item.Image, err)
+		return
+	}
+
+	err = d.SetImage(imageData)
+	if err != nil {
+		log.Printf("Failed to send image: %v", err)
+	}
+
+	fmt.Printf("Displaying: %s (%d gold) [%d/%d]\n",
+		item.Name, item.Price, d.buildPath.Index+1, len(d.buildPath.Items))
+}
+
+// loadBuildPath loads the build path from JSON file
+func loadBuildPath(filename string) (*BuildPath, error) {
+	file, err := os.Open(filename)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	var items []BuildItem
+	decoder := json.NewDecoder(file)
+	err = decoder.Decode(&items)
+	if err != nil {
+		return nil, err
+	}
+
+	return &BuildPath{
+		Items: items,
+		Index: 0,
+	}, nil
+}
+
+// SetImage sends a 48x48 black and white image to the Arduino row by row
+func (d *Display) SetImage(imageData [48][48]bool) error {
 	// First, send the start command
 	_, err := d.txChar.WriteWithoutResponse([]byte("IMG_START\n"))
 	if err != nil {
@@ -284,12 +395,12 @@ func (d *Display) SetImage(imageData [64][64]bool) error {
 	// Wait for Arduino to be ready
 	time.Sleep(100 * time.Millisecond)
 
-	// Send image row by row (8 bytes per row for 64x64)
-	for y := 0; y < 64; y++ {
-		var rowData [8]byte
+	// Send image row by row (6 bytes per row for 48x48)
+	for y := 0; y < 48; y++ {
+		var rowData [6]byte
 
-		// Pack 64 bits into 8 bytes for this row
-		for x := 0; x < 64; x++ {
+		// Pack 48 bits into 6 bytes for this row
+		for x := 0; x < 48; x++ {
 			byteIndex := x / 8
 			bitPos := 7 - (x % 8)
 
@@ -298,7 +409,7 @@ func (d *Display) SetImage(imageData [64][64]bool) error {
 			}
 		}
 
-		// Send the 8 bytes for this row
+		// Send the 6 bytes for this row
 		_, err := d.txChar.WriteWithoutResponse(rowData[:])
 		if err != nil {
 			return fmt.Errorf("failed to send image row %d: %v", y, err)
@@ -308,13 +419,13 @@ func (d *Display) SetImage(imageData [64][64]bool) error {
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	fmt.Printf("Sent 64x64 image (%d rows)\n", 64)
+	fmt.Printf("Sent 48x48 image (%d rows)\n", 48)
 	return nil
 }
 
-// loadAndConvertImage loads an image file and converts it to 64x64 binary using simple threshold
-func loadAndConvertImage(filename string, threshold uint8) ([64][64]bool, error) {
-	var result [64][64]bool
+// loadAndConvertImage loads an image file and converts it to 48x48 binary using simple threshold
+func loadAndConvertImage(filename string, threshold uint8) ([48][48]bool, error) {
+	var result [48][48]bool
 
 	// Open the image file
 	file, err := os.Open(filename)
@@ -334,10 +445,10 @@ func loadAndConvertImage(filename string, threshold uint8) ([64][64]bool, error)
 	width := bounds.Dx()
 	height := bounds.Dy()
 
-	fmt.Printf("Loaded image: %dx%d, converting to 64x64...\n", width, height)
+	fmt.Printf("Loaded image: %dx%d, converting to 48x48...\n", width, height)
 
-	// Step 1: Downscale to 64x64 with averaging
-	grayscale := downscaleWithAveraging(img, bounds, 64, 64)
+	// Step 1: Downscale to 48x48 with averaging
+	grayscale := downscaleWithAveraging(img, bounds, 48, 48)
 	fmt.Printf("Step 1: Downscaled with averaging\n")
 
 	// Step 2: Apply binary threshold (no dithering)
@@ -411,11 +522,11 @@ func downscaleWithAveraging(img image.Image, bounds image.Rectangle, targetWidth
 }
 
 // binaryThreshold applies simple threshold conversion (no dithering) - pure binary mode
-func binaryThreshold(grayscale [][]uint8, threshold uint8) [64][64]bool {
-	var result [64][64]bool
+func binaryThreshold(grayscale [][]uint8, threshold uint8) [48][48]bool {
+	var result [48][48]bool
 
-	for y := 0; y < 64; y++ {
-		for x := 0; x < 64; x++ {
+	for y := 0; y < 48; y++ {
+		for x := 0; x < 48; x++ {
 			// Simple threshold: >= threshold = white (true), < threshold = black (false)
 			result[y][x] = grayscale[y][x] >= threshold
 		}
